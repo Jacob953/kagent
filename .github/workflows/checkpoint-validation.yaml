@@ -1,0 +1,40 @@
+name: Checkpoint independent validation
+on:
+  push:
+    branches: [validate/checkpoint-dec7]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: checkpoint-dec7-validation
+  cancel-in-progress: true
+jobs:
+  checkpoint-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GOMAXPROCS: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify production tree matches the source commit
+        run: git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/checkpoint-validation.yaml'
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Set up envtest
+        run: echo "KUBEBUILDER_ASSETS=$(make -s -C go envtest-path)" >> "$GITHUB_ENV"
+      - name: PostgreSQL and caller race suites
+        working-directory: go
+        run: go test -race -count=1 -p=2 ./core/internal/database ./core/pkg/migrations ./core/internal/service/checkpoint ./core/internal/service/session ./core/internal/grpcserver ./core/internal/mcp
+      - name: E2E partition and compilation
+        working-directory: go
+        run: go test ./core/test/e2e -run '^TestSuitePartition$' -count=1
+      - name: Go build
+        working-directory: go
+        run: go build ./...
+      - name: Go lint
+        run: make -C go lint
